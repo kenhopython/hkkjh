@@ -1,0 +1,1699 @@
+<!DOCTYPE html>
+<html lang="zh-MO">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>澳門智慧巴士 - 實時監控中心</title>
+    <style>
+        :root {
+            --primary-neon: #00e676; 
+            --urgent-red: #ff5252;
+            --bg-dark: #05070a;
+            --panel-bg: rgba(30, 36, 48, 0.9);
+            --text-main: #ffffff;
+            --text-sub: #b0b8c4;
+            --radius-lg: 24px;
+        }
+
+        body, html {
+            margin: 0; padding: 0;
+            width: 100%; height: 100%;
+            background-color: var(--bg-dark);
+            color: var(--text-main);
+            font-family: 'Segoe UI', "Microsoft JhengHei", sans-serif;
+            overflow: hidden;
+        }
+
+        .bg-grid {
+            position: fixed; width: 100vw; height: 100vh;
+            background-image: linear-gradient(rgba(0, 230, 118, 0.05) 1px, transparent 1px),
+                              linear-gradient(90deg, rgba(0, 230, 118, 0.05) 1px, transparent 1px);
+            background-size: 50px 50px; z-index: -1;
+        }
+
+        .dashboard {
+            display: flex; width: 100vw; height: 100vh;
+            padding: 25px; gap: 20px; box-sizing: border-box;
+        }
+
+        /* --- 左側列表 --- */
+        .sidebar {
+            width: 360px;
+            background: var(--panel-bg);
+            border-radius: var(--radius-lg);
+            border: 1px solid rgba(255,255,255,0.1);
+            display: flex; flex-direction: column;
+            backdrop-filter: blur(15px);
+        }
+
+        .sidebar-title {
+            padding: 25px; border-bottom: 1px solid rgba(255,255,255,0.1);
+            font-size: 1.2rem; font-weight: bold; color: var(--primary-neon);
+            letter-spacing: 2px; text-align: center;
+        }
+
+        .route-list { 
+            flex-grow: 1; overflow-y: auto; padding: 15px;
+        }
+        
+        .route-list::-webkit-scrollbar { width: 6px; }
+        .route-list::-webkit-scrollbar-thumb { background: rgba(0, 230, 118, 0.2); border-radius: 10px; }
+
+        .route-item {
+            position: relative;
+            padding: 20px; margin-bottom: 12px;
+            background: rgba(255,255,255,0.03);
+            border-radius: 16px; cursor: pointer;
+            display: flex; align-items: center; justify-content: space-between;
+            transition: all 0.4s cubic-bezier(0.25, 0.8, 0.25, 1);
+            border: 1px solid transparent;
+        }
+
+        .route-item:hover { background: rgba(255,255,255,0.08); transform: translateX(5px); box-shadow: 10px 10px 5px rgba(255,255,255,.5);background-color: #17a15e;}
+        .route-item.active {
+            background: rgba(0, 230, 118, 0.12);
+            border: 1px solid rgba(0, 230, 118, 0.3);
+            transform: translateX(8px) scale(1.02);
+        }
+
+        .route-item::before {
+            content: ''; position: absolute; left: 0; top: 20%; height: 60%; width: 4px;
+            background: var(--primary-neon); opacity: 0; transition: 0.3s;
+            box-shadow: 0 0 15px var(--primary-neon);
+        }
+        .route-item.active::before { opacity: 1; top: 15%; height: 70%; }
+
+        .r-num { font-size: 1.6rem; font-weight: 900; color: var(--text-sub); }
+        .active .r-num { color: var(--primary-neon); text-shadow: 0 0 10px rgba(0, 230, 118, 0.5); }
+        .r-dest { text-align: right; font-size: 0.85rem; color: var(--text-sub); }
+        .active .r-dest { color: #fff; }
+
+        /* --- 右側面板 --- */
+        .main-panel {
+            flex-grow: 1; background: var(--panel-bg);
+            border-radius: var(--radius-lg); display: flex; flex-direction: column;
+            border: 1px solid rgba(255,255,255,0.1); overflow: hidden;
+            backdrop-filter: blur(15px);
+        }
+
+        .panel-header { padding: 40px; display: flex; justify-content: space-between; align-items: center; }
+        .ph-info h1 { margin: 0; font-size: 3.5rem; color: var(--primary-neon); text-shadow: 0 0 20px rgba(0,230,118,0.3); }
+        .ph-info p { margin: 5px 0; font-size: 1.2rem; color: var(--text-sub); }
+
+        .swap-btn {
+            background: transparent; border: 2px solid var(--primary-neon);
+            color: var(--primary-neon); padding: 12px 24px; border-radius: 30px;
+            font-weight: bold; cursor: pointer; transition: 0.3s;
+            display: flex; align-items: center; gap: 8px;
+        }
+        .swap-btn:hover { background: var(--primary-neon); color: #000; box-shadow: 0 0 20px var(--primary-neon); }
+
+        .timeline-scroll {
+            flex-grow: 1; overflow-x: auto; display: flex; align-items: center;
+            padding: 0 50px; scroll-behavior: smooth;
+        }
+
+        .track { display: flex; align-items: center; position: relative; padding-bottom: 80px; min-width: 100%; }
+        .track::before {
+            content: ''; position: absolute; top: 50%; left: 0; right: 0;
+            height: 2px; background: rgba(255,255,255,0.1); z-index: 1;
+        }
+
+        .stop { position: relative; z-index: 2; min-width: 240px; display: flex; flex-direction: column; align-items: center; }
+        .dot {
+            width: 16px; height: 16px; background: #1a1f2b;
+            border: 3px solid #2d3546; border-radius: 50%;
+            margin: 25px 0; transition: all 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        .stop.active .dot { 
+            background: var(--primary-neon); border-color: #05070a; 
+            box-shadow: 0 0 20px var(--primary-neon); transform: scale(1.3); 
+        }
+
+        .stop.bus-here::after {
+            content: '🚌'; position: absolute; top: -30px; font-size: 2.2rem;
+            filter: drop-shadow(0 0 10px var(--primary-neon));
+            animation: bounce 1.2s infinite ease-in-out;
+        }
+
+        .stop.bus-here:hover{background-color: #2d3546;}
+        .stop:hover{background-color: #2d3546;}
+
+        .stop-name { font-size: 1.1rem; color: var(--text-sub); text-align: center; width: 200px; transition: 0.3s; }
+        .active .stop-name { color: #fff; font-weight: bold; }
+        .stop-id { font-size: 0.75rem; color: #555; margin-bottom: 8px; font-family: monospace; }
+
+        /* ETA 樣式 */
+        .eta-box { margin-top: 15px; min-height: 30px; }
+        .eta-badge {
+            padding: 4px 12px; border-radius: 4px; font-size: 0.85rem;
+            font-family: 'Courier New', monospace; font-weight: bold;
+            display: inline-flex; align-items: center; gap: 5px;
+            border: 1px solid transparent;
+        }
+        .eta-urgent {
+            background: rgba(255, 82, 82, 0.15); color: var(--urgent-red);
+            border-color: rgba(255, 82, 82, 0.3); animation: pulse-red 1.5s infinite;
+        }
+        .eta-normal {
+            background: rgba(0, 230, 118, 0.1); color: var(--primary-neon);
+            border-color: rgba(0, 230, 118, 0.2);
+        }
+        .eta-passed { color: #444; font-size: 0.8rem; }
+        button {
+            background: var(--panel-bg);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #fff; padding: 15px 30px;
+            border-radius: 15px; cursor: pointer;
+            font-size: 1rem; font-weight: 200px;
+            transition: 0.3s;
+            backdrop-filter: blur(10px);
+            position: absolute;
+            left: 50%;
+            width: 200;
+        }
+
+        button:hover { background: var(--primary-neon); color: #000; border-color: transparent; }
+        
+        .voice-btn {
+            background: rgba(0, 230, 118, 0.2);
+            border: 1px solid var(--primary-neon);
+            display: flex; align-items: center; gap: 8px;
+        }
+        .voice-btn.playing {
+            animation: border-pulse 1s infinite;
+        }
+        @keyframes bounce { 
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-12px); } 
+        }
+        @keyframes pulse-red {
+            0% { opacity: 1; } 50% { opacity: 0.6; } 100% { opacity: 1; }
+        }
+
+        .footer-bar { padding: 25px 40px; background: rgba(0,0,0,0.3); display: flex; justify-content: space-between; align-items: center; }
+    </style>
+</head>
+<body>
+
+<div class="bg-grid"></div>
+
+<div class="dashboard">
+    <div class="sidebar">
+        <div class="sidebar-title">MACAU BUS MONITOR</div>
+        <div class="route-list" id="sidebarList">
+            <div class="route-item active" id="item-1" onclick="switchBus('1')">
+                <div class="r-num">1</div><div class="r-dest">關閘 ↔ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-1A" onclick="switchBus('1A')">
+                <div class="r-num">1A</div><div class="r-dest">筷子基 ↔ 新口岸</div>
+            </div>
+            <div class="route-item" id="item-2" onclick="switchBus('2')">
+                <div class="r-num">2</div><div class="r-dest">永寧廣場 ↔ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-2A" onclick="switchBus('2A')">
+                <div class="r-num">2A</div><div class="r-dest">東方明珠↺亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-2AS" onclick="switchBus('2AS')">
+                <div class="r-num">2AS</div><div class="r-dest">黑沙環衛生中心↺亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-3" onclick="switchBus('3')">
+                <div class="r-num">3</div><div class="r-dest">關閘 ↔ 外港碼頭</div>
+            </div>
+            <div class="route-item" id="item-4" onclick="switchBus('4')">
+                <div class="r-num">3A</div><div class="r-dest">司打口 ↺ 關閘</div>
+            </div>
+            <div class="route-item" id="item-3AX" onclick="switchBus('3AX')">
+                <div class="r-num">3AX</div><div class="r-dest">關閘 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-3X" onclick="switchBus('3X')">
+                <div class="r-num">3X</div><div class="r-dest">關閘 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-4" onclick="switchBus('4')">
+                <div class="r-num">4</div><div class="r-dest">筷子基 ↺ 新馬路</div>
+            </div>
+            <div class="route-item" id="item-5" onclick="switchBus('5')">
+                <div class="r-num">5</div><div class="r-dest">媽閣 ↺ 華大新村</div>
+            </div>
+            <div class="route-item" id="item-5X" onclick="switchBus('5X')">
+                <div class="r-num">5X</div><div class="r-dest">青洲坊 ↺ 皇朝</div>
+            </div>
+            <div class="route-item" id="item-6A" onclick="switchBus('6A')">
+                <div class="r-num">6A</div><div class="r-dest">永寧廣場 ↺ 山頂醫院</div>
+            </div>
+            <div class="route-item" id="item-6B" onclick="switchBus('6B')">
+                <div class="r-num">6B</div><div class="r-dest">凱泉灣 ↺ 山頂醫院</div>
+            </div>
+            <div class="route-item" id="item-7" onclick="switchBus('7')">
+                <div class="r-num">7</div><div class="r-dest">東方明珠 ↔ 城市日前地</div>
+            </div>
+            <div class="route-item" id="item-8" onclick="switchBus('8')">
+                <div class="r-num">8</div><div class="r-dest">工業園街 ↔ 回力</div>
+            </div>
+            <div class="route-item" id="item-8A" onclick="switchBus('8A')">
+                <div class="r-num">8A</div><div class="r-dest">工業園街 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-9" onclick="switchBus('9')">
+                <div class="r-num">9</div><div class="r-dest">牧場街 ↺ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-9A" onclick="switchBus('9A')">
+                <div class="r-num">9A</div><div class="r-dest">青茂 ↺ 旅遊塔</div>
+            </div>
+            <div class="route-item" id="item-10" onclick="switchBus('10')">
+                <div class="r-num">10</div><div class="r-dest">關閘 ↔ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-10B" onclick="switchBus('10B')">
+                <div class="r-num">10B</div><div class="r-dest">馬場大馬路 ↺ 殷皇子馬路</div>
+            </div>
+            <div class="route-item" id="item-11" onclick="switchBus('11')">
+                <div class="r-num">11</div><div class="r-dest">媽閣 ↺ 氹仔官也街</div>
+            </div>
+            <div class="route-item" id="item-12" onclick="switchBus('12')">
+                <div class="r-num">12</div><div class="r-dest">永寧廣場 ↺ 外港碼頭</div>
+            </div>
+            <div class="route-item" id="item-15" onclick="switchBus('15')">
+                <div class="r-num">15</div><div class="r-dest">海洋花園 ↺ 九澳村</div>
+            </div>
+            <div class="route-item" id="item-15S" onclick="switchBus('15S')">
+                <div class="r-num">15S</div><div class="r-dest">九澳村 ↔ 海洋花園</div>
+            </div>
+            <div class="route-item" id="item-15SI" onclick="switchBus('15SI')">
+                <div class="r-num">15SI</div><div class="r-dest">蝴蝶谷大馬路 ↔ 九澳七苦聖母小堂</div>
+            </div>
+            <div class="route-item" id="item-16" onclick="switchBus('16')">
+                <div class="r-num">16</div><div class="r-dest">牧場街 ↺ 下環街市</div>
+            </div>
+            <div class="route-item" id="item-16S" onclick="switchBus('16S')">
+                <div class="r-num">16S</div><div class="r-dest">牧場街 ↺ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-17" onclick="switchBus('17')">
+                <div class="r-num">17</div><div class="r-dest">白鴿巢 ↺ 宋玉生廣場</div>
+            </div>
+            <div class="route-item" id="item-17S" onclick="switchBus('17S')">
+                <div class="r-num">17S</div><div class="r-dest">新口岸/科英布拉街 ↔ 關閘</div>
+            </div>
+            <div class="route-item" id="item-18" onclick="switchBus('18')">
+                <div class="r-num">18</div><div class="r-dest">牧場街 ↔ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-18A" onclick="switchBus('18A')">
+                <div class="r-num">18A</div><div class="r-dest">東方明珠 ↺ 新馬路</div>
+            </div>
+            <div class="route-item" id="item-18B" onclick="switchBus('18B')">
+                <div class="r-num">18B</div><div class="r-dest">永定街 ↔ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-19" onclick="switchBus('19')">
+                <div class="r-num">19</div><div class="r-dest">永寧廣場 ↺ 新馬路</div>
+            </div>
+            <div class="route-item" id="item-21A" onclick="switchBus('21A')">
+                <div class="r-num">21A</div><div class="r-dest">媽閣 ↔ 九澳油庫</div>
+            </div>
+            <div class="route-item" id="item-22" onclick="switchBus('22')">
+                <div class="r-num">22</div><div class="r-dest">祐漢 ↺ 柯維納馬路</div>
+            </div>
+            <div class="route-item" id="item-23" onclick="switchBus('23')">
+                <div class="r-num">23</div><div class="r-dest">青洲 ↺ 旅遊塔</div>
+            </div>
+            <div class="route-item" id="item-25" onclick="switchBus('25')">
+                <div class="r-num">25</div><div class="r-dest">關閘 ↺ 路環市區</div>
+            </div>
+            <div class="route-item" id="item-25AX" onclick="switchBus('25AX')">
+                <div class="r-num">25AX</div><div class="r-dest">關閘 ↔ 蝴蝶谷大馬路</div>
+            </div>
+            <div class="route-item" id="item-25B" onclick="switchBus('25B')">
+                <div class="r-num">25B</div><div class="r-dest">關閘 ↔ 橫琴澳方口岸</div>
+            </div>
+            <div class="route-item" id="item-25BS" onclick="switchBus('25BS')">
+                <div class="r-num">25BS</div><div class="r-dest">橫琴澳方口岸 ↺ 望德聖母灣</div>
+            </div>
+            <div class="route-item" id="item-26" onclick="switchBus('26')">
+                <div class="r-num">26</div><div class="r-dest">筷子基北灣 ↺ 路環市區</div>
+            </div>
+            <div class="route-item" id="item-26A" onclick="switchBus('26A')">
+                <div class="r-num">26A</div><div class="r-dest">筷子基北灣 ↔ 黑沙海灘</div>
+            </div>
+            <div class="route-item" id="item-27" onclick="switchBus('27')">
+                <div class="r-num">27</div><div class="r-dest">望廈 ↺ 青洲</div>
+            </div>
+            <div class="route-item" id="item-28A" onclick="switchBus('28A')">
+                <div class="r-num">28A</div><div class="r-dest">外港碼頭 ↺ 柯維納馬路</div>
+            </div>
+            <div class="route-item" id="item-28B" onclick="switchBus('28B')">
+                <div class="r-num">28B</div><div class="r-dest">青洲 ↺ 媽閣</div>
+            </div>
+            <div class="route-item" id="item-28C" onclick="switchBus('28C')">
+                <div class="r-num">28C</div><div class="r-dest">回力 ↺ 看台街/騎士馬路</div>
+            </div>
+            <div class="route-item" id="item-29" onclick="switchBus('29')">
+                <div class="r-num">29</div><div class="r-dest">城市日前地 ↺ 青洲</div>
+            </div>
+            <div class="route-item" id="item-30" onclick="switchBus('30')">
+                <div class="r-num">30</div><div class="r-dest"> 青洲坊 ↺ 氹仔中央公園</div>
+            </div>
+            <div class="route-item" id="item-30X" onclick="switchBus('30X')">
+                <div class="r-num">30X</div><div class="r-dest"> 關閘 ↺ 望德聖母灣</div>
+            </div>
+            <div class="route-item" id="item-32" onclick="switchBus('32')">
+                <div class="r-num">32</div><div class="r-dest"> 筷子基 ↺ 旅游塔</div>
+            </div>
+            <div class="route-item" id="item-33" onclick="switchBus('33')">
+                <div class="r-num">33</div><div class="r-dest"> 筷子基 ↺ 柯維納馬路</div>
+            </div>
+            <div class="route-item" id="item-34" onclick="switchBus('34')">
+                <div class="r-num">34</div><div class="r-dest">青洲坊 ↔ 海洋花園</div>
+            </div>
+            <div class="route-item" id="item-35" onclick="switchBus('35')">
+                <div class="r-num">35</div><div class="r-dest"> 蘇利安圓形地 ↺ 澳門協和醫院</div>
+            </div>
+            <div class="route-item" id="item-36" onclick="switchBus('36')">
+                <div class="r-num">36</div><div class="r-dest"> 蘇利安圓形地 ↺ 澳門機場</div>
+            </div>
+            <div class="route-item" id="item-37" onclick="switchBus('37')">
+                <div class="r-num">37</div><div class="r-dest"> 松樹尾 ↺ 信安馬路</div>
+            </div>
+            <div class="route-item" id="item-39" onclick="switchBus('39')">
+                <div class="r-num">39</div><div class="r-dest"> 新口岸/科英布拉街 ↺ 湖畔大廈</div>
+            </div>
+            <div class="route-item" id="item-50" onclick="switchBus('50')">
+                <div class="r-num">50</div><div class="r-dest"> 城市日前地 ↺ 路環市區</div>
+            </div>
+            <div class="route-item" id="item-50B" onclick="switchBus('50B')">
+                <div class="r-num">50B</div><div class="r-dest"> 城市日前地 ↺ 駕照中心</div>
+            </div>
+            <div class="route-item" id="item-51" onclick="switchBus('51')">
+                <div class="r-num">51</div><div class="r-dest"> 蝴蝶谷大馬路 ↺ 關閘</div>
+            </div>
+            <div class="route-item" id="item-51A" onclick="switchBus('51A')">
+                <div class="r-num">51A</div><div class="r-dest">海擎天 ↔ 蝴蝶谷大馬路</div>
+            </div>
+            <div class="route-item" id="item-51X" onclick="switchBus('51X')">
+                <div class="r-num">51X</div><div class="r-dest">關閘 ↔ 蝴蝶谷大馬路</div>
+            </div>
+            <div class="route-item" id="item-52" onclick="switchBus('52')">
+                <div class="r-num">52</div><div class="r-dest"> 蝴蝶谷大馬路 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-55" onclick="switchBus('55')">
+                <div class="r-num">55</div><div class="r-dest"> 蝴蝶谷大馬路 ↺ 司打口</div>
+            </div>
+            <div class="route-item" id="item-56" onclick="switchBus('56')">
+                <div class="r-num">56</div><div class="r-dest"> 蝴蝶谷大馬路 ↺ 高士德</div>
+            </div>
+            <div class="route-item" id="item-59" onclick="switchBus('59')">
+                <div class="r-num">59</div><div class="r-dest">關閘 ↔ 聯生圓形地</div>
+            </div>
+            <div class="route-item" id="item-60" onclick="switchBus('60')">
+                <div class="r-num">60</div><div class="r-dest"> 外港碼頭 ↺ 司打口</div>
+            </div>
+            <div class="route-item" id="item-61" onclick="switchBus('61')">
+                    <div class="r-num">61</div><div class="r-dest">媽閣 ↔ 關閘</div>
+            </div>
+            <div class="route-item" id="item-65" onclick="switchBus('65')">
+                <div class="r-num">65</div><div class="r-dest"> 牧埸街 ↺ 司打口</div>
+            </div>
+            <div class="route-item" id="item-71" onclick="switchBus('71')">
+                <div class="r-num">71</div><div class="r-dest"> 澳門大學 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-71S" onclick="switchBus('71S')">
+                    <div class="r-num">71S</div><div class="r-dest">澳門大學 ↔ 俾若翰街/快富楼</div>
+            </div>
+            <div class="route-item" id="item-72" onclick="switchBus('72')">
+                <div class="r-num">72</div><div class="r-dest"> 澳門大學 ↺ 湖畔大廈</div>
+            </div>
+            <div class="route-item" id="item-73" onclick="switchBus('73')">
+                <div class="r-num">73</div><div class="r-dest"> 澳門大學 ↺ 黑沙環衛生中心</div>
+            </div>
+            <div class="route-item" id="item-101X" onclick="switchBus('101X')">
+                <div class="r-num">101X</div><div class="r-dest"> 港珠澳大桥邊檢大樓 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-101XS" onclick="switchBus('101XS')">
+                <div class="r-num">101XS</div><div class="r-dest"> 港珠澳大桥邊檢大樓 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-102X" onclick="switchBus('102X')">
+                    <div class="r-num">102X</div><div class="r-dest">港珠澳大桥邊檢大樓 ↔ 横琴澳方口岸</div>
+            </div>
+            <div class="route-item" id="item-103" onclick="switchBus('103')">
+                <div class="r-num">103</div><div class="r-dest"> 氹仔客運碼頭 ↺ 黑沙環新街</div>
+            </div>
+            <div class="route-item" id="item-701X" onclick="switchBus('701X')">
+                <div class="r-num">701X</div><div class="r-dest"> 澳門大學 ↺ 望德聖母灣</div>
+            </div>
+            <div class="route-item" id="item-701XS" onclick="switchBus('701XS')">
+                <div class="r-num">701XS</div><div class="r-dest"> 澳門大學 ↺ 横琴澳方口岸</div>
+            </div>
+            <div class="route-item" id="item-AP1" onclick="switchBus('AP1')">
+                <div class="r-num">AP1</div><div class="r-dest"> 關閘 ↺ 澳門機場</div>
+            </div>
+            <div class="route-item" id="item-AP1X" onclick="switchBus('AP1X')">
+                <div class="r-num">AP1X</div><div class="r-dest"> 關閘 ↺ 澳門機場</div>
+            </div>
+            <div class="route-item" id="item-H1" onclick="switchBus('H1')">
+                <div class="r-num">H1</div><div class="r-dest"> 山頂醫院 ↺ 水坑尾</div>
+            </div>
+            <div class="route-item" id="item-H2" onclick="switchBus('H2')">
+                <div class="r-num">H2</div><div class="r-dest"> 俾若翰街/快富楼 ↺ 山頂醫院</div>
+            </div>
+            <div class="route-item" id="item-H3" onclick="switchBus('H3')">
+                <div class="r-num">H3</div><div class="r-dest"> 蝴蝶谷大馬路 ↺ 山頂醫院</div>
+            </div>
+            <div class="route-item" id="item-MT1" onclick="switchBus('MT1')">
+                <div class="r-num">MT1</div><div class="r-dest"> 城市日前地 ↺ 澳門機場</div>
+            </div>
+            <div class="route-item" id="item-MT2" onclick="switchBus('MT2')">
+                <div class="r-num">MT2</div><div class="r-dest"> 城市日前地 ↺ 氹仔中央公園</div>
+            </div>
+            <div class="route-item" id="item-MT3" onclick="switchBus('MT3')">
+                <div class="r-num">MT3</div><div class="r-dest"> 望廈 ↺ 望德聖母灣</div>
+            </div>
+            <div class="route-item" id="item-MT4" onclick="switchBus('MT4')">
+                    <div class="r-num">MT4</div><div class="r-dest">關閘 ↔ 氹仔客運碼頭</div>
+            </div>
+            <div class="route-item" id="item-MT5" onclick="switchBus('MT5')">
+                <div class="r-num">MT5</div><div class="r-dest"> 湖畔大廈 ↺ 皇朝</div>
+            </div>
+            <div class="route-item" id="item-N1A" onclick="switchBus('N1A')">
+                <div class="r-num">N1A</div><div class="r-dest"> 筷子基北灣 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-N1B" onclick="switchBus('N1B')">
+                <div class="r-num">N1B</div><div class="r-dest"> 筷子基北灣 ↺ 亞馬喇前地</div>
+            </div>
+            <div class="route-item" id="item-N2" onclick="switchBus('N2')">
+                    <div class="r-num">N2</div><div class="r-dest">筷子基北灣 ↔ 氹仔客運碼頭</div>
+            </div>
+            <div class="route-item" id="item-N3" onclick="switchBus('N3')">
+                <div class="r-num">N3</div><div class="r-dest"> 亞馬喇前地 ↺ 路環市區</div>
+            </div>
+            <div class="route-item" id="item-N5" onclick="switchBus('N5')">
+                <div class="r-num">N5</div><div class="r-dest"> 亞馬喇前地 ↺ 蝴蝶谷大馬路</div>
+            </div>
+            <div class="route-item" id="item-N6" onclick="switchBus('N6')">
+                <div class="r-num">N6</div><div class="r-dest"> 澳門大學 ↺ 科技大學</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="main-panel">
+        <button id="voiceBtn" class="voice-btn"
+            onclick="requestTTS_Safe(
+            document.getElementById('busNumDisplay').innerText +
+            '，' +
+            document.getElementById('directionText').innerText
+            )">
+            語音播報 (多語種)
+        </button>
+
+
+        <div class="panel-header">
+            <div class="ph-info">
+                <h1 id="busNumDisplay">1 號線</h1>
+                <p id="directionText">往 媽閣</p>
+            </div>
+            <button class="swap-btn" id="swapBtn" onclick="toggleDirection()">
+                <span>⇌</span> 方向切換
+            </button>
+        </div>
+
+        <div class="timeline-scroll" id="scrollContainer">
+            <div class="track" id="stopTrack"></div>
+        </div>
+
+        <div class="footer-bar">
+            <div style="display: flex; gap: 20px; align-items: center;">
+                <div style="color: var(--primary-neon); display: flex; align-items: center; gap: 8px;">
+                    <span style="width: 8px; height: 8px; background: var(--primary-neon); border-radius: 50%;"></span>
+                    LIVE CONNECTION
+                </div>
+                <div style="color: var(--text-sub); font-size: 0.9rem;" id="updateTime">UPDATE: JUST NOW</div>
+            </div>
+            <div id="stopCount" style="color: var(--text-sub); font-size: 0.9rem;">STATIONS: --</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const busDatabase = {
+        "1": {
+            num: "1",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M10", name: "看台街/騎士馬路"}, {id: "M19", name: "三角花園"},
+                {id: "M113", name: "北區警司處"}, {id: "M114", name: "沙梨頭海邊街"}, {id: "M129", name: "沙梨頭街市"},
+                {id: "M132", name: "十六浦"}, {id: "M137", name: "內港客運碼頭"}, {id: "M198", name: "媽閣碼頭"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M203", name: "媽閣廟站"}, {id: "M184", name: "河邊新街/街市"}, {id: "M139", name: "司打口"},
+                {id: "M125", name: "栢港停車場"}, {id: "M112", name: "沙梨頭/華寶"}, {id: "M111", name: "昌明花園"},
+                {id: "M12", name: "北區警司處"}, {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "1A": {
+            num: "1A",
+            "to_A": { label: "往 新口岸/科英布拉街", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M30", name: "黑沙環第五街"},
+                {id: "M36", name: "慕拉士馬路"}, {id: "M48", name: "慕拉士/飛通大廈"}, {id: "M52", name: "漁翁街/勞工局"},
+                {id: "M239", name: "外港碼頭"}, {id: "M254", name: "友誼馬路/行車天橋"}, {id: "M252", name: "新口岸/科英布拉街"}
+            ]},
+            "to_B": { label: "往 筷子基", stops: [
+                {id: "M252", name: "新口岸/科英布拉街"}, {id: "M161", name: "高美士/利澳"}, {id: "M70", name: "澳門理工大學"},
+                {id: "M118", name: "高美士/馬六甲街"}, {id: "M53", name: "漁翁街/法蘭度馬路"}, {id: "M35", name: "慕拉士馬路"},
+                {id: "M28", name: "黑沙環馬路"}, {id: "M22", name: "青洲/聖德蘭學校"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "2": {
+            num: "2",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M236", name: "永寧廣場總站"}, {id: "M219", name: "勞動節大馬路"}, {id: "M51", name: "東北大馬路/廣華"},
+                {id: "M46", name: "鮑思高球場"}, {id: "M61", name: "二龍喉公園"}, {id: "M73", name: "得勝花園"},
+                {id: "M144", name: "水坑尾/天神巷"}, {id: "M171", name: "中區/殷皇子馬路"}, {id: "M135", name: "新馬路/大豐"},
+                {id: "M137", name: "內港客運碼頭"}, {id: "M198", name: "媽閣碼頭"}
+            ]},
+            "to_B": { label: "往 永寧廣場", stops: [
+                {id: "M3", name: "媽閣廟站"}, {id: "M184", name: "河邊新街/街市"}, {id: "M139", name: "司打口"},
+                {id: "M125", name: "栢港停車場"}, {id: "M134", name: "新馬路/華僑"}, {id: "M146", name: "水坑尾/方圓廣場"},
+                {id: "M76", name: "盧廉若公園"}, {id: "M59", name: "荷蘭園/柏蕙"}, {id: "M236", name: "永寧廣場總站"}
+            ]}
+        },
+        "2A": {
+            num: "2A",
+            isLoop: true,
+            "to_A": { label: "東方明珠↺亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "2AS": {
+            num: "2AS",
+            isLoop: true,
+            "to_A": { label: "黑沙環衛生中心↺亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "3": {
+            num: "3",
+            "to_A": { label: "往 外港碼頭", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "3A": {
+            num: "3A",
+            isLoop: true,
+            "to_A": { label: "司打口 ↺ 關閘 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "3AX": {
+            num: "3AX",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "3X": {
+            num: "3X",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "4": {
+            num: "4",
+            isLoop: true,
+            "to_A": { label: "筷子基 ↺ 新馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "5": {
+            num: "5",
+            isLoop: true,
+            "to_A": { label: "媽閣 ↺ 華大新村 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "5X": {
+            num: "5X",
+            isLoop: true,
+            "to_A": { label: "青洲坊 ↺ 皇朝 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "6A": {
+            num: "6A",
+            isLoop: true,
+            "to_A": { label: "永寧廣場 ↺ 山頂醫院 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "6B": {
+            num: "6B",
+            isLoop: true,
+            "to_A": { label: "凱泉灣 ↺ 山頂醫院 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "7": {
+            num: "7",
+            "to_A": { label: "往 城市日前地", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 東方明珠", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "8": {
+            num: "8",
+            "to_A": { label: "往 回力", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 工業園街", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "8A": {
+            num: "8A",
+            isLoop: true,
+            "to_A": { label: "工業園街 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "9": {
+            num: "9",
+            isLoop: true,
+            "to_A": { label: "牧場街 ↺ 媽閣 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "9A": {
+            num: "9A",
+            isLoop: true,
+            "to_A": { label: "青茂 ↺ 旅遊塔 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "10": {
+            num: "10",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "10B": {
+            num: "10B",
+            isLoop: true,
+            "to_A": { label: "馬場大馬路 ↺ 殷皇子馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "11": {
+            num: "11",
+            isLoop: true,
+            "to_A": { label: "媽閣 ↺ 氹仔官也街 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "12": {
+            num: "12",
+            isLoop: true,
+            "to_A": { label: "永寧廣場 ↺ 外港碼頭 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "15": {
+            num: "15",
+            isLoop: true,
+            "to_A": { label: "海洋花園 ↺ 九澳村 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "15S": {
+            num: "15S",
+            "to_A": { label: "往 海洋花園", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 九澳村", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "15SI": {
+            num: "15SI",
+            "to_A": { label: "往 九澳七苦聖母小堂", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 蝴蝶谷大馬路", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "16": {
+            num: "16",
+            isLoop: true,
+            "to_A": { label: "牧場街 ↺ 下環街市 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "16S": {
+            num: "16S",
+            isLoop: true,
+            "to_A": { label: "牧場街 ↺ 媽閣 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "17": {
+            num: "17",
+            isLoop: true,
+            "to_A": { label: "白鴿巢 ↺ 宋玉生廣場 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "17S": {
+            num: "17S",
+            "to_A": { label: "往 關閘", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 新口岸/科英布拉街", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "18": {
+            num: "18",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 牧場街", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "18A": {
+            num: "18A",
+            isLoop: true,
+            "to_A": { label: "東方明珠 ↺ 新馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "18B": {
+            num: "18B",
+            "to_A": { label: "往 媽閣", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 永定街", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "19": {
+            num: "19",
+            isLoop: true,
+            "to_A": { label: "永寧廣場 ↺ 新馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "21A": {
+            num: "21A",
+            "to_A": { label: "往 九澳油庫", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 媽閣", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "22": {
+            num: "22",
+            isLoop: true,
+            "to_A": { label: "祐漢 ↺ 柯維納馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "23": {
+            num: "23",
+            isLoop: true,
+            "to_A": { label: "青洲 ↺ 旅遊塔 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "25": {
+            num: "25",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 路環市區 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "25AX": {
+            num: "25AX",
+            "to_A": { label: "往 蝴蝶谷大馬路", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "25B": {
+            num: "25B",
+            "to_A": { label: "往 橫琴澳方口岸", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "25BS": {
+            num: "25BS",
+            isLoop: true,
+            "to_A": { label: "橫琴澳方口岸 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "26": {
+            num: "26",
+            isLoop: true,
+            "to_A": { label: "筷子基北灣 ↺ 路環市區 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "26A": {
+            num: "26A",
+            "to_A": { label: "往 黑沙海灘", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 筷子基北灣", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "27": {
+            num: "27",
+            isLoop: true,
+            "to_A": { label: "望廈 ↺ 青洲 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "28A": {
+            num: "28A",
+            isLoop: true,
+            "to_A": { label: "外港碼頭 ↺ 柯維納馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "28B": {
+            num: "28B",
+            isLoop: true,
+            "to_A": { label: "青洲 ↺ 媽閣 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "28C": {
+            num: "28C",
+            isLoop: true,
+            "to_A": { label: "回力 ↺ 看台街/騎士馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "29": {
+            num: "29",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 青洲 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "30": {
+            num: "30",
+            isLoop: true,
+            "to_A": { label: "青洲坊 ↺ 氹仔中央公園 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "30X": {
+            num: "30X",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "32": {
+            num: "32",
+            isLoop: true,
+            "to_A": { label: "筷子基 ↺ 旅遊塔 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "34": {
+            num: "34",
+            "to_A": { label: "往 海洋花園", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 青洲坊", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "32": {
+            num: "32",
+            isLoop: true,
+            "to_A": { label: "筷子基 ↺ 旅游塔 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "33": {
+            num: "33",
+            isLoop: true,
+            "to_A": { label: "筷子基 ↺ 柯維納馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "34": {
+            num: "34",
+            "to_A": { label: "往 海洋花園", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 青洲坊", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "35": {
+            num: "35",
+            isLoop: true,
+            "to_A": { label: "蘇利安圓形地 ↺ 澳門協和醫院 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "36": {
+            num: "36",
+            isLoop: true,
+            "to_A": { label: "蘇利安圓形地 ↺ 澳門機場 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "37": {
+            num: "37",
+            isLoop: true,
+            "to_A": { label: "松樹尾 ↺ 信安馬路 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "39": {
+            num: "39",
+            isLoop: true,
+            "to_A": { label: "新口岸/科英布拉街 ↺ 湖畔大廈 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "50": {
+            num: "50",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 路環市區 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "50B": {
+            num: "50B",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 駕照中心 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "51": {
+            num: "51",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 關閘 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "51A":{
+            num: "51A",
+            "to_A": { label: "往 蝴蝶谷大馬路", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 海擎天", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "51X":{
+            num: "51X",
+            "to_A": { label: "往 蝴蝶谷大馬路", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "52": {
+            num: "52",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "55": {
+            num: "55",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 司打口 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "56": {
+            num: "56",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 高士德 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "59":{
+            num: "59",
+            "to_A": { label: "往 聯生原形地", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "60": {
+            num: "60",
+            isLoop: true,
+            "to_A": { label: "外港碼頭 ↺ 司打口 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "61":{
+            num: "61",
+            "to_A": { label: "往 關閘", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 媽閣", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "65": {
+            num: "65",
+            isLoop: true,
+            "to_A": { label: "牧埸街 ↺ 司打口 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "71": {
+            num: "71",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "71S":{
+            num: "71S",
+            "to_A": { label: "往 俾若翰街/快富楼", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 澳門大學", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "72": {
+            num: "72",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 湖畔大廈 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "73": {
+            num: "73",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 黑沙環衛生中心 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "101X": {
+            num: "101X",
+            isLoop: true,
+            "to_A": { label: "港珠澳大桥邊檢大樓 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "101XS": {
+            num: "101XS",
+            isLoop: true,
+            "to_A": { label: "港珠澳大桥邊檢大樓 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "102X":{
+            num: "102X",
+            "to_A": { label: "往 横琴澳方口岸", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 港珠澳大桥邊檢大樓", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "103": {
+            num: "103",
+            isLoop: true,
+            "to_A": { label: "氹仔客運碼頭 ↺ 黑沙環新街 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "701X": {
+            num: "701X",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "701XS": {
+            num: "701XS",
+            isLoop: true,
+            "to_A": { label: "澳門大學 ↺ 横琴澳方口岸 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "AP1": {
+            num: "AP1",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 澳門機場 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "AP1X": {
+            num: "AP1X",
+            isLoop: true,
+            "to_A": { label: "關閘 ↺ 澳門機場 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "H1": {
+            num: "H1",
+            isLoop: true,
+            "to_A": { label: "山頂醫院 ↺ 水坑尾 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "H2": {
+            num: "H2",
+            isLoop: true,
+            "to_A": { label: "俾若翰街/快富楼 ↺ 山頂醫院 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "H3": {
+            num: "H3",
+            isLoop: true,
+            "to_A": { label: "蝴蝶谷大馬路 ↺ 山頂醫院 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "MT1": {
+            num: "MT1",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 澳門機場 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "MT2": {
+            num: "MT2",
+            isLoop: true,
+            "to_A": { label: "城市日前地 ↺ 氹仔中央公園 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "MT3": {
+            num: "MT3",
+            isLoop: true,
+            "to_A": { label: "望廈 ↺ 望德聖母灣 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "MT4":{
+            num: "MT4",
+            "to_A": { label: "往 氹仔客運碼頭", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 關閘", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "MT5": {
+            num: "MT5",
+            isLoop: true,
+            "to_A": { label: "湖畔大廈 ↺ 皇朝 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "N1A": {
+            num: "N1A",
+            isLoop: true,
+            "to_A": { label: "筷子基北灣 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "N1B": {
+            num: "N1B",
+            isLoop: true,
+            "to_A": { label: "筷子基北灣 ↺ 亞馬喇前地 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+        "N2":{
+            num: "N2",
+            "to_A": { label: "往 氹仔客運碼頭", stops: [
+                {id: "M1", name: "關閘總站"}, {id: "M8", name: "巴波沙/新城市"}, {id: "M113", name: "提督/紅街市"},
+                {id: "M132", name: "十六浦"}, {id: "M173", name: "約翰四世大馬路"}, {id: "M7", name: "外港碼頭總站"}
+            ]},
+            "to_B": { label: "往 筷子基北灣", stops: [
+                {id: "M7", name: "外港碼頭總站"}, {id: "M16", name: "提督/雅廉訪"}, {id: "M125", name: "栢港停車場"},
+                {id: "M1", name: "關閘總站"}
+            ]}
+        },
+        "N3": {
+            num: "N3",
+            isLoop: true,
+            "to_A": { label: "亞馬喇前地 ↺ 路環市區 (循環線)", stops: [
+                {id: "M26", name: "筷子基總站"}, {id: "M10", name: "台山街市"}, {id: "M111", name: "昌明花園"},
+                {id: "M125", name: "栢港停車場"}, {id: "M135", name: "新馬路/大豐"}, {id: "M26", name: "筷子基總站"}
+            ]}
+        },
+    };
+
+    let currentBus = "1";
+    let currentDir = "to_A";
+    let busIndex = 1; // 模擬巴士當前所在的站點索引
+    const apiKey = "AIzaSyA3drBEDEpT5Dp7DfWlVnriyBiBZg5cSbM"; // 填入後語音功能即刻生效
+
+    function switchBus(busKey) {
+        currentBus = busKey;
+        currentDir = "to_A";
+        busIndex = 1; // 切換線路時重置位置
+        
+        document.querySelectorAll('.route-item').forEach(item => item.classList.remove('active'));
+        document.getElementById(`item-${busKey}`).classList.add('active');
+        document.getElementById('busNumDisplay').innerText = busKey + " 號線";
+
+        const swapBtn = document.getElementById('swapBtn');
+        swapBtn.style.display = busDatabase[busKey].isLoop ? 'none' : 'flex';
+        
+        renderStops();
+    }
+
+    function renderStops() {
+        const track = document.getElementById('stopTrack');
+        const data = busDatabase[currentBus][currentDir];
+        const container = document.getElementById('scrollContainer');
+        
+        document.getElementById('directionText').innerText = data.label;
+        document.getElementById('stopCount').innerText = `STATIONS: ${data.stops.length}`;
+        track.innerHTML = '';
+
+        data.stops.forEach((stop, index) => {
+            const stopEl = document.createElement('div');
+            stopEl.className = 'stop';
+            
+            let etaHtml = '';
+            if (index < busIndex) {
+                stopEl.classList.add('passed');
+                etaHtml = `<div class="eta-box"><span class="eta-passed">已過站</span></div>`;
+            } else if (index === busIndex) {
+                stopEl.classList.add('active', 'bus-here');
+                etaHtml = `<div class="eta-box"><span class="eta-badge eta-urgent">● 抵達中</span></div>`;
+            } else {
+                const mins = (index - busIndex) * 3;
+                const isUrgent = mins <= 3;
+                etaHtml = `<div class="eta-box">
+                    <span class="eta-badge ${isUrgent ? 'eta-urgent' : 'eta-normal'}">
+                        ${isUrgent ? '即將到站' : mins + ' MIN'}
+                    </span>
+                </div>`;
+            }
+
+            stopEl.innerHTML = `
+                <div class="stop-id">${stop.id}</div>
+                <div class="stop-name">${stop.name}</div>
+                <div class="dot"></div>
+                ${etaHtml}
+            `;
+            track.appendChild(stopEl);
+        });
+
+        // 自動滾動到巴士位置
+        const scrollOffset = Math.max(0, (busIndex - 1) * 240);
+        container.scrollTo({ left: scrollOffset, behavior: 'smooth' });
+    }
+
+    function toggleDirection() {
+        if (busDatabase[currentBus].isLoop) return;
+        currentDir = (currentDir === "to_A") ? "to_B" : "to_A";
+        busIndex = 1; 
+        renderStops();
+    }
+
+    // 模擬實時更新：每 8 秒前進一站
+    setInterval(() => {
+        const data = busDatabase[currentBus][currentDir];
+        if (busIndex < data.stops.length - 1) {
+            busIndex++;
+        } else {
+            busIndex = 0; // 到達終點後回到起點模擬
+        }
+        renderStops();
+        document.getElementById('updateTime').innerText = "UPDATE: " + new Date().toLocaleTimeString();
+    }, 8000);
+    function toggleDirection() {
+        if (busDatabase[currentBus].isLoop) return;
+        currentDir = (currentDir === "to_A") ? "to_B" : "to_A";
+        busIndex = 0; 
+        renderStops();
+    }
+
+    function changeBus(id) {
+        currentBus = id;
+        currentDir = "to_A";
+        busIndex = 0;
+        renderStops();
+    }
+
+    setInterval(() => {
+        const data = busDatabase[currentBus][currentDir];
+        if (busIndex < data.stops.length - 1) {
+            busIndex++;
+            renderStops();
+        } else if (busDatabase[currentBus].isLoop) {
+            busIndex = 0;
+            renderStops();
+        }
+    }, 12000);
+
+    // --- 語音核心邏輯 (支持動態線路) ---
+
+    function pcmToWav(pcmData, sampleRate) {
+        const buffer = new ArrayBuffer(44 + pcmData.length * 2);
+        const view = new DataView(buffer);
+        const writeString = (offset, string) => {
+            for (let i = 0; i < string.length; i++) {
+                view.setUint8(offset + i, string.charCodeAt(i));
+            }
+        };
+        writeString(0, 'RIFF');
+        view.setUint32(4, 32 + pcmData.length * 2, true);
+        writeString(8, 'WAVE');
+        writeString(12, 'fmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeString(36, 'data');
+        view.setUint32(40, pcmData.length * 2, true);
+        for (let i = 0; i < pcmData.length; i++) {
+            view.setInt16(44 + i * 2, pcmData[i], true);
+        }
+        return buffer;
+    }
+
+    async function fetchAudio(text) {
+        try {
+            const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: text }] }],
+                    generationConfig: {
+                        responseModalities: ["AUDIO"],
+                        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } }
+                    }
+                })
+            });
+
+            const result = await response.json();
+            const audioPart = result.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+            if (!audioPart) return null;
+
+            const binaryString = atob(audioPart.data);
+            const pcmArray = new Int16Array(binaryString.length / 2);
+            for (let i = 0; i < pcmArray.length; i++) {
+                pcmArray[i] = binaryString.charCodeAt(i * 2) | (binaryString.charCodeAt(i * 2 + 1) << 8);
+            }
+
+            const sampleRate = parseInt(audioPart.mimeType.split('rate=')[1]) || 24000;
+            const wavBuffer = pcmToWav(pcmArray, sampleRate);
+            return new Audio(URL.createObjectURL(new Blob([wavBuffer], { type: 'audio/wav' })));
+        } catch (e) { return null; }
+    }
+
+    document.getElementById('voiceBtn').addEventListener('click', async () => {
+        const btn = document.getElementById('voiceBtn');
+        if (btn.classList.contains('playing')) return;
+
+        btn.classList.add('playing');
+        const oldHTML = btn.innerHTML;
+        btn.innerText = "播報中...";
+
+        const routeData = busDatabase[currentBus][currentDir];
+        const nextStop = routeData.stops[busIndex + 1] || routeData.stops[0];
+        const mins = (routeData.stops.indexOf(nextStop) - busIndex) * 3 || 3;
+
+        const timeZH = mins <= 3 ? "即將到站" : `${mins}分鐘後到達`;
+        const timeEN = mins <= 3 ? "is arriving" : `will arrive in ${mins} minutes`;
+        const timePT = mins <= 3 ? "está a chegar" : `chegará em ${mins} minutos`;
+
+        const scripts = [
+            `Say in Cantonese: 巴士 ${currentBus} 號，開往 ${routeData.dest}。下一站：${nextStop.name}。${timeZH}。`,
+            `Say in Mandarin: 巴士 ${currentBus} 路，開往 ${routeData.dest}。下一站：${nextStop.name}。${timeZH}。`,
+            `Say in English: Bus route ${currentBus}, heading to ${routeData.destEN}. Next stop: ${nextStop.en}. It ${timeEN}.`,
+            `Say in Portuguese: Autocarro número ${currentBus}, destino ${routeData.destPT}. Próxima paragem: ${nextStop.pt}. ${timePT}.`
+        ];
+
+        // 並行獲取所有語音段落
+        const audioNodes = await Promise.all(scripts.map(s => fetchAudio(s)));
+
+        // 依序播放
+        for (const audio of audioNodes) {
+            if (audio) {
+                await new Promise(res => {
+                    audio.onended = res;
+                    audio.onerror = res;
+                    audio.play();
+                });
+            }
+        }
+
+        btn.classList.remove('playing');
+        btn.innerHTML = oldHTML;
+        
+    });
+
+    /* ===========================
+    比賽穩定版 TTS 控制核心
+    =========================== */
+
+    let TTS_BUSY = false;
+    let LAST_TTS_TIME = 0;
+
+    const TTS_COOLDOWN = 5000; // 5 秒冷卻（比賽建議 5~8）
+    const TTS_UNLOCK_DELAY = 2000; // 播放後延遲解鎖
+    const ttsCache = new Map(); // 相同文字只生成一次
+
+    function canRequestTTS() {
+        const now = Date.now();
+        if (TTS_BUSY) return false;
+        if (now - LAST_TTS_TIME < TTS_COOLDOWN) return false;
+        return true;
+    }
+
+    function lockTTS() {
+        TTS_BUSY = true;
+        LAST_TTS_TIME = Date.now();
+    }
+
+    function unlockTTSDelayed() {
+        setTimeout(() => {
+            TTS_BUSY = false;
+        }, TTS_UNLOCK_DELAY);
+    }
+
+    function showTTSHint(msg) {
+        console.warn("[TTS]", msg);
+        // 比賽展示：不要 alert，避免破壞體驗
+    }
+    async function requestTTS_Safe(text) {
+    if (!text || text.trim() === "") return;
+
+    if (!canRequestTTS()) {
+        showTTSHint("TTS 冷卻或忙碌中");
+        return;
+    }
+
+    // 快取命中 → 直接播
+    if (ttsCache.has(text)) {
+        playAudioFromBase64(ttsCache.get(text));
+        lockTTS();
+        unlockTTSDelayed();
+        return;
+    }
+
+    lockTTS();
+
+    try {
+        const audioBase64 = await callGeminiTTS(text);
+        if (!audioBase64) return;
+
+        ttsCache.set(text, audioBase64);
+        playAudioFromBase64(audioBase64);
+
+    } catch (e) {
+        console.error("TTS Error:", e);
+    } finally {
+        unlockTTSDelayed();
+    }
+    }
+    async function callGeminiTTS(text) {
+    const response = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=你的KEY",
+        {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                contents: [{
+                    parts: [{ text }]
+                }]
+            })
+        }
+    );
+
+    if (response.status === 429) {
+        showTTSHint("API 限流，已中止");
+        return null;
+    }
+
+    if (!response.ok) {
+        console.error("TTS failed:", response.status);
+        return null;
+    }
+
+    const data = await response.json();
+
+    if (!data.candidates) return null;
+
+    return data.candidates[0].content.parts[0].inlineData.data;
+    }
+    let audioPlayer = null;
+
+function playAudioFromBase64(base64) {
+    if (audioPlayer) {
+        audioPlayer.pause();
+        audioPlayer = null;
+    }
+
+    audioPlayer = new Audio("data:audio/mp3;base64," + base64);
+    audioPlayer.play().catch(e => console.error(e));
+    }
+
+    window.onload = renderStops;
+</script>
+
+</body>
+</html>
